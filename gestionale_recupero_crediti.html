@@ -343,6 +343,16 @@ tbody td:first-child .bold{white-space:nowrap}
 .chip-all{font-size:12px;background:var(--grey-l);border-radius:6px;padding:3px 8px}
 .mail-ai{background:var(--indigo-l);border-radius:8px;padding:9px 12px;font-size:13px;margin-bottom:10px;display:grid;gap:4px}
 .mail-ai .dv{color:#8a5a00}
+.mail-ins{border:1px solid #d6dcf0;background:#fff;border-radius:9px;padding:10px 12px;margin:4px 0 10px;display:grid;gap:8px}
+.mail-ins h4{margin:0;font-size:13px;color:var(--indigo)}
+.mi-row{display:grid;grid-template-columns:150px 1fr;gap:8px;align-items:start}
+.mi-row>label.chk{margin:4px 0 0;font-weight:650;color:var(--ink,#1d2433)}
+.mi-campi{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mi-campi input,.mi-campi select,.mi-campi textarea{border:1px solid var(--line);border-radius:6px;padding:5px 7px;font:inherit;font-size:13px;background:#fff}
+.mi-campi textarea{width:100%;min-height:48px;resize:vertical}
+.mi-campi .lg{flex:1;min-width:220px}
+.mi-campi .lab{font-size:12px;color:var(--mut)}
+@media (max-width:640px){.mi-row{grid-template-columns:1fr}}
 .mail-form{margin-bottom:6px}.mail-form i{font-weight:400;color:var(--indigo)}
 .mini.grey{border-color:#c3cad6;color:var(--mut)}
 .mini[disabled]{opacity:.6;cursor:wait}
@@ -391,7 +401,7 @@ tbody td:first-child .bold{white-space:nowrap}
     <div class="logo">CA</div>
     <div>
       <h1>Gestionale Recupero Crediti</h1>
-      <div class="sub">Studio Legale · Cliente: <b>CA — Como Acqua s.r.l.</b> · v1.6.2</div>
+      <div class="sub">Studio Legale · Cliente: <b>CA — Como Acqua s.r.l.</b> · v1.7</div>
     </div>
   </div>
   <div class="actions">
@@ -842,7 +852,7 @@ function scadenze(p){
                !(f.esecuzione && f.esecuzione.data));
   }
   if(p.promemoria && p.promemoria.data) push(p.promemoria.data, p.promemoria.testo || 'Promemoria', true);
-  (p.annotazioni||[]).forEach(n=>{ if(n.avviso && n.data) push(n.data, '📝 Nota: '+(n.testo||'(senza testo)'), !n.fatta, {nota:n.id}); });
+  (p.annotazioni||[]).forEach(n=>{ if(n.avviso && n.data) push(n.data, (/^[⏰⚑]/.test(n.testo||'')?'':'📝 Nota: ')+(n.testo||'(senza testo)'), !n.fatta, {nota:n.id}); });
   return out.sort((a,b)=> a.data < b.data ? -1 : (a.data > b.data ? 1 : 0));
 }
 function scadenzeAttive(p){ return scadenze(p).filter(s=>s.attiva); }
@@ -1285,6 +1295,76 @@ function formMail(m){
     posizione: ab.pos?ab.pos.id:'', come: ab.come, completa:true, fatture:[], usaFatture:true,
     riconoscimento:null, sintesi:'', daVerificare:[], automatiche:(a.verifiche||[]).concat(d.verifiche.filter(v=>(a.verifiche||[]).indexOf(v)<0)) };
 }
+/* v1.7: dalla mail alla posizione — nota (sunto), scadenza, incombente (e a carico di chi) */
+const A_CARICO=[['studio','Studio legale'],['ca','Como Acqua'],['debitore','Debitore'],['altro','Altri']];
+function dataDaTesto(g,m,a){ const y=a.length===2?'20'+a:a; const d=y+'-'+String(m).padStart(2,'0')+'-'+String(g).padStart(2,'0'); return /^\d{4}-\d{2}-\d{2}$/.test(d)?d:''; }
+function proposteDaTesto(a){
+  const t=testoUtile(a.corpo).replace(/^\s*\**\s*(?:Da|From|Inviato|Sent|Data|Date|A|To|Cc|Oggetto|Subject)\b\s*:.*$/gim,'').replace(/\s+/g,' ').trim();
+  // sunto: le prime frasi del messaggio (senza saluti di apertura)
+  const corpo=t.replace(/^(?:buongiorno|buonasera|gentil\w+|egregi\w+|spett\w*|caro|cara)[^,.:\n]{0,40}[,.:]?\s*/i,'');
+  const fr=corpo.match(/[^.!?]+[.!?]+/g)||[corpo];
+  let nota=''; for(const f of fr){ if((nota+f).length>260) break; nota+=f; }
+  nota=(nota||corpo.slice(0,240)).trim();
+  // scadenza: «entro il 15/12/2026», «scadenza 15.12.26», «udienza del …», «termine …»
+  let scad=null; const re=/(entro\s+(?:e\s+non\s+oltre\s+)?(?:il|la\s+data\s+del)?|scadenz\w*(?:\s+(?:il|al|del))?|termine\s+(?:del|al|ultimo)?|udienza\s+(?:del|fissata\s+(?:per\s+)?il)?|rinviat\w+\s+al)\s*:?\s*(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})\b/gi;
+  let mm; while((mm=re.exec(t)) && !scad){ const d=dataDaTesto(mm[2],mm[3],mm[4]); if(d && d>=addDays(oggi(),-1)){ // la frase che contiene la data
+      const ini=Math.max(t.lastIndexOf('. ',mm.index), t.lastIndexOf('! ',mm.index), t.lastIndexOf('? ',mm.index))+1;
+      const fine=t.slice(mm.index+mm[0].length).search(/[.!?](?:\s|$)/), f2=fine<0?t.length:mm.index+mm[0].length+fine;
+      scad={data:d, descrizione:t.slice(ini, f2).trim().replace(/^\w/,c=>c.toUpperCase()).slice(0,160)}; } }
+  return {nota, scad};
+}
+function preparaInserimento(m, f){
+  if(f.ins) return f.ins;
+  const a=m.a, pr=proposteDaTesto(a);
+  return f.ins={ notaOn:true, nota:'Mail '+(a.daCA?'di CA':'')+' del '+fmtData(a.orig.data||iso(new Date(m.ts||Date.now())))+': '+pr.nota,
+    scadOn:!!pr.scad, scadData:pr.scad?pr.scad.data:'', scadTesto:pr.scad?pr.scad.descrizione:'',
+    incOn:false, incTesto:'', incCarico:'studio', incData:'', altre:[], fonte:'testo' };
+}
+/* proposte di Claude: sostituiscono quelle ricavate dal testo (se l'utente non le ha già modificate a mano) */
+function proposteDaClaude(m, f, r){
+  const ins=preparaInserimento(m, f), a=m.a, dt=fmtData(a.orig.data||iso(new Date(m.ts||Date.now())));
+  const sc=(Array.isArray(r.scadenze)?r.scadenze:[]).filter(x=>x&&/^\d{4}-\d{2}-\d{2}$/.test(x.data||'')).sort((x,y)=>x.data.localeCompare(y.data));
+  const inc=(Array.isArray(r.incombenti)?r.incombenti:[]).filter(x=>x&&String(x.descrizione||'').trim());
+  if(!ins.modificata){
+    if(r.nota||r.sintesi) ins.nota='Mail '+(a.daCA?'di CA':'')+' del '+dt+': '+String(r.nota||r.sintesi).trim();
+    if(sc.length){ ins.scadOn=true; ins.scadData=sc[0].data; ins.scadTesto=String(sc[0].descrizione||'').trim(); }
+    if(inc.length){ const i=inc[0]; ins.incOn=true; ins.incTesto=String(i.descrizione).trim();
+      ins.incCarico=A_CARICO.some(x=>x[0]===i.a_carico_di)?i.a_carico_di:'altro';
+      ins.incData=/^\d{4}-\d{2}-\d{2}$/.test(i.entro||'')?i.entro:''; }
+    ins.fonte='claude';
+  }
+  ins.altre=sc.slice(1).map(x=>'scadenza '+fmtData(x.data)+(x.descrizione?': '+x.descrizione:''))
+    .concat(inc.slice(1).map(x=>'incombente a carico di '+((A_CARICO.find(c=>c[0]===x.a_carico_di)||['','altri'])[1])+': '+x.descrizione+(x.entro?' (entro il '+fmtData(x.entro)+')':'')));
+}
+/* scrive nella posizione nota, scadenza e incombente spuntati (nelle «Note con data», come quelle inserite a mano) */
+function inserisciDaMail(m, f, p){
+  const ins=f.ins; if(!ins) return [];
+  const fatte=[], c=()=>oggi();
+  if(ins.notaOn && String(ins.nota||'').trim()){
+    p.annotazioni.push({id:uid(), testo:String(ins.nota).trim(), data:m.a.orig.data||iso(new Date(m.ts||Date.now())), avviso:false, fatta:false, creata:c(), daMail:m.id}); fatte.push('nota'); }
+  if(ins.scadOn && ins.scadData){
+    p.annotazioni.push({id:uid(), testo:'⏰ Scadenza: '+(String(ins.scadTesto||'').trim()||'indicata nella mail del '+fmtData(m.a.orig.data)), data:ins.scadData, avviso:true, fatta:false, creata:c(), daMail:m.id}); fatte.push('scadenza '+fmtData(ins.scadData)); }
+  if(ins.incOn && String(ins.incTesto||'').trim()){
+    const chi=(A_CARICO.find(x=>x[0]===ins.incCarico)||['','altri'])[1];
+    p.annotazioni.push({id:uid(), testo:'⚑ Incombente a carico di '+chi+': '+String(ins.incTesto).trim(), data:ins.incData||'', avviso:!!ins.incData, fatta:false, creata:c(),
+      incombente:{carico:ins.incCarico}, daMail:m.id});
+    p.eventi.push({data:m.a.orig.data||oggi(), testo:'Incombente a carico di '+chi+' (dalla mail «'+m.a.oggetto+'»): '+String(ins.incTesto).trim()+(ins.incData?' — entro il '+fmtData(ins.incData):'')});
+    fatte.push('incombente ('+chi+')'); }
+  return fatte;
+}
+function htmlInserimento(m, f){
+  const ins=preparaInserimento(m, f), id=esc(m.id);
+  const pf=k=>'data-pf="'+id+'|ins.'+k+'"', ck=k=>'<input type="checkbox" '+pf(k)+(ins[k]?' checked':'')+'>';
+  return '<div class="mail-ins"><h4>📌 Da inserire nella posizione'+(ins.fonte==='claude'?' <span class="lab" style="font-weight:400">· proposto da Claude</span>':' <span class="lab" style="font-weight:400">· ricavato dal testo: per una proposta più precisa usa «🤖 Analizza con Claude»</span>')+'</h4>'+
+    '<div class="mi-row"><label class="chk">'+ck('notaOn')+' Nota</label><div class="mi-campi"><textarea '+pf('nota')+' placeholder="Breve sunto della mail">'+esc(ins.nota)+'</textarea></div></div>'+
+    '<div class="mi-row"><label class="chk">'+ck('scadOn')+' Scadenza</label><div class="mi-campi"><input type="date" '+pf('scadData')+' value="'+esc(ins.scadData)+'">'+
+      '<input class="lg" '+pf('scadTesto')+' value="'+esc(ins.scadTesto)+'" placeholder="Che cosa scade (es. termine per il pagamento)"></div></div>'+
+    '<div class="mi-row"><label class="chk">'+ck('incOn')+' Incombente</label><div class="mi-campi"><input class="lg" '+pf('incTesto')+' value="'+esc(ins.incTesto)+'" placeholder="Che cosa va fatto (es. inviare l\'estratto conto aggiornato)">'+
+      '<span class="lab">a carico di</span><select '+pf('incCarico')+'>'+A_CARICO.map(x=>'<option value="'+x[0]+'"'+(ins.incCarico===x[0]?' selected':'')+'>'+x[1]+'</option>').join('')+'</select>'+
+      '<span class="lab">entro il</span><input type="date" '+pf('incData')+' value="'+esc(ins.incData)+'"></div></div>'+
+    (ins.altre&&ins.altre.length?'<div class="desc" style="margin:0">Indicati anche nella mail: '+ins.altre.map(esc).join(' · ')+'</div>':'')+
+    '<div class="desc" style="margin:0">Le voci spuntate finiscono nelle «Note con data» della posizione; scadenza e incombente con data diventano scadenze. Spunta «Scadenza» o «Incombente» per aggiungerli anche se la mail non li indica.</div></div>';
+}
 function applicaAnalisi(m, r){
   const f=formMail(m), d=(r&&r.debitore)||{};
   const se=(k,v)=>{ if(v!==undefined && v!==null && String(v).trim()!=='' && (f[k]===''||f[k]==null)) f[k]=v; };
@@ -1313,11 +1393,15 @@ async function analizzaConClaude(m){
 '{"tipo":"nuova_pratica|aggiornamento|pagamento|richiesta_info|altro","debitore":{"nome":"","forma":"","sede":"","piva":"","pec":""},'+
 '"codici_cliente":[],"importo_scaduto":null,"pagamenti":[{"data":"AAAA-MM-GG","importo":0}],'+
 '"fatture":[{"numero":"","data":"AAAA-MM-GG","scadenza":"AAAA-MM-GG","importo":0}],'+
-'"riconoscimento_debito":{"presente":false,"descrizione":""},"sintesi":"","da_verificare":[]}\n'+
+'"riconoscimento_debito":{"presente":false,"descrizione":""},"sintesi":"","da_verificare":[],'+
+'"nota":"","scadenze":[{"data":"AAAA-MM-GG","descrizione":""}],"incombenti":[{"descrizione":"","a_carico_di":"studio|ca|debitore|altro","entro":"AAAA-MM-GG"}]}\n'+
 'Regole: non inventare nulla, lascia "" o null o [] se il dato non c\'è; importi come numeri con il punto decimale; date in formato AAAA-MM-GG; '+
 'P.IVA di 11 cifre (la P.IVA 03522110133 è di Como Acqua, NON del debitore); ignora firme e disclaimer; '+
 'un piano di rientro (PDR) firmato dal debitore vale come riconoscimento di debito; '+
 '"sintesi": 2-3 frasi in italiano su cosa comunica o chiede CA; "da_verificare": dubbi o dati mancanti importanti.\n'+
+'"nota": UNA frase breve (max 200 caratteri) da annotare nella pratica, con il fatto essenziale della mail. '+
+'"scadenze": solo date o termini indicati nella mail (pagamenti, udienze, termini per rispondere o depositare); un termine relativo («entro 15 giorni») va convertito in data a partire dalla DATA della mail; [] se non ce ne sono. '+
+'"incombenti": attività concrete che qualcuno deve compiere secondo la mail, con "a_carico_di" = "studio" (lo studio legale che riceve la mail), "ca" (Como Acqua), "debitore" o "altro"; "entro" = data se indicata, altrimenti ""; [] se non ce ne sono.\n'+
 'Leggi TUTTA l\'email: può contenere più posizioni («Dettaglio Posizione 1, 2…», una per codice cliente/utenza): riportale tutte in "codici_cliente". '+
 'Verifica SEMPRE che l\'IMPORTO TOTALE SCADUTO coincida con la somma degli importi delle posizioni e segnala in "da_verificare" ogni differenza; '+
 'segnala anche società in liquidazione, P.IVA o utenze cessate, S.n.c./S.a.s., indirizzo di fornitura diverso dalla sede, PEC mancante. '+
@@ -1327,9 +1411,10 @@ async function analizzaConClaude(m){
   try{
     const r=await sample.json(prompt, {modelTier:'default'});
     if(!r || typeof r!=='object') throw {code:'invalid_json'};
-    posta.analisi[m.id]=r; applicaAnalisi(m, r); toast('Analisi completata: controlla i dati proposti');
+    posta.analisi[m.id]=r; applicaAnalisi(m, r); proposteDaClaude(m, formMail(m), r); toast('Analisi completata: controlla i dati proposti');
   }catch(e){
     const c=e&&e.code;
+    if(c==='not_granted'||c==='sampling_disabled') posta.autoNo=true; // niente più analisi automatiche in questa sessione
     toast(c==='not_granted'||c==='sampling_disabled' ? 'Analisi con Claude non consentita in questa vista'
       : c==='rate_limited' ? 'Troppe richieste a Claude: riprova tra qualche minuto'
       : c==='invalid_json' ? 'Risposta di Claude non leggibile: riprova'
@@ -1385,6 +1470,7 @@ function creaDaMail(m){
   p.note='Pratica aperta dalla mail di CA del '+fmtData(a.orig.data)+': '+a.oggetto;
   completaPosizione(p, f);
   p.eventi.push({data:a.orig.data||oggi(), testo:'Pratica ricevuta da CA via email: '+a.oggetto});
+  inserisciDaMail(m, f, p);
   db.posizioni.unshift(p);
   comunicazioneDaMail(m, p); segnaSmistata(m,'creata',p);
   delete posta.form[m.id]; posta.aperta=null;
@@ -1394,7 +1480,7 @@ function registraSuPosizione(m){
   const f=formMail(m), p=getPos(f.posizione);
   if(!p){ toast('Scegli la posizione a cui collegare la mail'); return; }
   const a=m.a;
-  const fatte=f.completa ? completaPosizione(p, f) : [];
+  const fatte=(f.completa ? completaPosizione(p, f) : []).concat(inserisciDaMail(m, f, p));
   let ev='Mail di CA: '+a.oggetto;
   if(a.pagamento) ev+=' (pagamento comunicato: '+fmtEuro(a.pagamento)+')';
   if(!p.eventi.some(e=>e.testo===ev)) p.eventi.push({data:a.orig.data||oggi(), testo:ev});
@@ -1485,6 +1571,7 @@ function htmlMailDettaglio(m){
     if(f.fatture && f.fatture.length) h+='<label class="chk"><input type="checkbox" data-pf="'+esc(m.id)+'|usaFatture"'+(f.usaFatture?' checked':'')+'> aggiungi le '+f.fatture.length+
       ' fatture trovate da Claude ('+f.fatture.map(x=>esc(x.numero||'s.n.')+' '+fmtEuro(x.importo)).join(', ')+')</label>';
     if(f.posizione) h+='<label class="chk"><input type="checkbox" data-pf="'+esc(m.id)+'|completa"'+(f.completa?' checked':'')+'> completa i campi vuoti della posizione con questi dati (non sovrascrive nulla)</label>';
+    h+=htmlInserimento(m, f);
     h+='<div class="add-ev">'+
       (f.posizione ? '<button class="btn-ind" data-act="postaRegistra" data-id="'+esc(m.id)+'">✓ Registra sulla posizione</button>'
                    : '<button class="btn-ind" data-act="postaCrea" data-id="'+esc(m.id)+'">＋ Crea posizione</button>')+
@@ -3610,7 +3697,11 @@ document.addEventListener('click', e=>{
   if(act==='postaAggiorna'){ postaAggiorna(); return; }
   if(act && act.indexOf('posta')===0 && t.dataset.id){
     const m=mailById(t.dataset.id); if(!m) return;
-    if(act==='postaApri'){ posta.aperta = posta.aperta===m.id ? null : m.id; renderPosta(); return; }
+    if(act==='postaApri'){ posta.aperta = posta.aperta===m.id ? null : m.id; renderPosta();
+      // v1.7: alla selezione Claude legge la mail e propone nota, scadenza e incombente (una sola volta per mail)
+      if(posta.aperta===m.id && !smistata(m) && !posta.analisi[m.id] && !posta.analisiInCorso[m.id] && !posta.autoNo)
+        samplePronto.then(s=>{ if(s) analizzaConClaude(m); else posta.autoNo=true; });
+      return; }
     if(act==='postaTesto'){ posta.testo[m.id]=!posta.testo[m.id]; renderPosta(); return; }
     if(act==='postaAnalizza'){ analizzaConClaude(m); return; }
     if(act==='postaCrea'){ creaDaMail(m); return; }
@@ -3661,7 +3752,12 @@ document.addEventListener('input', e=>{
   if(el.dataset && el.dataset.pf){
     const [id,k]=el.dataset.pf.split('|'), m=mailById(id); if(!m) return;
     const f=formMail(m);
-    f[k] = el.type==='checkbox' ? el.checked : (el.type==='number' ? (el.value===''?'':+el.value) : el.value);
+    const val = el.type==='checkbox' ? el.checked : (el.type==='number' ? (el.value===''?'':+el.value) : el.value);
+    if(k.indexOf('ins.')===0){ const ins=preparaInserimento(m, f), kk=k.slice(4); ins[kk]=val;
+      if(!/On$/.test(kk)) ins.modificata=true;               // testo cambiato a mano: Claude non lo sovrascrive
+      if(/^(scad|inc)(Data|Testo)$/.test(kk) && val){ const on=kk.slice(0,3)==='sca'?'scadOn':'incOn'; if(!ins[on]){ ins[on]=true; const c=document.querySelector('[data-pf="'+id+'|ins.'+on+'"]'); if(c) c.checked=true; } }
+      return; }
+    f[k] = val;
     if(k==='posizione'){ f.come=''; renderPosta(); }
     return;
   }
